@@ -5677,17 +5677,57 @@ function fitMap() {
   const tree = scene.querySelector('.frame-artboard') || scene.querySelector('.frame-stage');
   if (!tree) return;
   const stage = scene.querySelector('.frame-stage');
-  const left = stage?.offsetLeft || tree.offsetLeft;
-  const top = stage?.offsetTop || tree.offsetTop;
-  const right = left + tree.offsetWidth;
-  const bottom = top + tree.offsetHeight;
+  const stageLeft = stage ? stage.offsetLeft : tree.offsetLeft;
+  const stageTop = stage ? stage.offsetTop : tree.offsetTop;
+  const boxes = topLevelIslandElements();
+  let left = stageLeft, top = stageTop, right = left + tree.offsetWidth, bottom = top + tree.offsetHeight;
+  if (boxes.length) {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const el of boxes) {
+      const id = el.dataset.dragId;
+      const off = (id && offsets.get(id)) || { x: 0, y: 0 };
+      const x = stageLeft + (parseFloat(el.style.left) || el.offsetLeft || 0) + off.x;
+      const y = stageTop + (parseFloat(el.style.top) || el.offsetTop || 0) + off.y;
+      const w = parseFloat(el.style.width) || el.offsetWidth || 0;
+      const h = parseFloat(el.style.height) || el.offsetHeight || 0;
+      if (w <= 0 || h <= 0) continue;
+      minX = Math.min(minX, x);
+      minY = Math.min(minY, y);
+      maxX = Math.max(maxX, x + w);
+      maxY = Math.max(maxY, y + h);
+    }
+    if (Number.isFinite(minX)) {
+      left = minX; top = minY; right = maxX; bottom = maxY;
+    }
+  }
   const isSmall = board.clientWidth < 680;
-  const padX = isSmall ? 32 : 96;
-  const padY = isSmall ? 40 : 88;
-  const rawScale = Math.min((board.clientWidth - padX) / Math.max(1, right - left), (board.clientHeight - padY) / Math.max(1, bottom - top));
-  canvas.scale = isSmall ? Math.min(1, Math.max(.36, rawScale * 1.28)) : Math.min(1, Math.max(.42, rawScale));
-  canvas.x = board.clientWidth / 2 - (left + right) / 2 * canvas.scale;
-  canvas.y = Math.max(20, 56 - top * canvas.scale);
+  const padX = isSmall ? 28 : 96;
+  const padY = isSmall ? 36 : 88;
+  const contentW = Math.max(1, right - left);
+  const contentH = Math.max(1, bottom - top);
+  const rawScale = Math.min((board.clientWidth - padX) / contentW, (board.clientHeight - padY) / contentH);
+  if (isSmall) {
+    canvas.scale = Math.min(1, Math.max(.36, rawScale * 1.25));
+    if (contentW * canvas.scale <= board.clientWidth - padX) {
+      canvas.x = board.clientWidth / 2 - ((left + right) / 2) * canvas.scale;
+    } else {
+      // Focus on the first/top-left box rather than an empty gap between islands.
+      const first = boxes[0];
+      const fOff = (first?.dataset.dragId && offsets.get(first.dataset.dragId)) || { x: 0, y: 0 };
+      const fx = first ? stageLeft + (parseFloat(first.style.left) || first.offsetLeft || 0) + fOff.x : left;
+      const fw = first ? (parseFloat(first.style.width) || first.offsetWidth || 0) : contentW;
+      canvas.x = Math.min(16 - left * canvas.scale, board.clientWidth / 2 - (fx + fw / 2) * canvas.scale);
+    }
+    if (contentH * canvas.scale <= board.clientHeight - padY) {
+      canvas.y = board.clientHeight / 2 - ((top + bottom) / 2) * canvas.scale;
+    } else {
+      canvas.y = 20 - top * canvas.scale;
+    }
+  } else {
+    canvas.scale = Math.min(1, Math.max(.42, rawScale));
+    canvas.x = board.clientWidth / 2 - (left + right) / 2 * canvas.scale;
+    canvas.y = Math.max(20, 56 - top * canvas.scale);
+  }
   applyCanvas();
 }
 function focusSelection() {
@@ -5696,7 +5736,10 @@ function focusSelection() {
   const worldRect = world.getBoundingClientRect();
   const rect = element.getBoundingClientRect();
   const left = (rect.left - worldRect.left) / canvas.scale, top = (rect.top - worldRect.top) / canvas.scale, right = (rect.right - worldRect.left) / canvas.scale, bottom = (rect.bottom - worldRect.top) / canvas.scale;
-  canvas.scale = Math.min(1.18, Math.max(.5, Math.min((board.clientWidth - 220) / Math.max(1, right - left), (board.clientHeight - 180) / Math.max(1, bottom - top))));
+  const isSmall = board.clientWidth < 680;
+  const padX = isSmall ? 36 : 220;
+  const padY = isSmall ? 64 : 180;
+  canvas.scale = Math.min(1.18, Math.max(.5, Math.min((board.clientWidth - padX) / Math.max(1, right - left), (board.clientHeight - padY) / Math.max(1, bottom - top))));
   canvas.x = board.clientWidth / 2 - (left + right) / 2 * canvas.scale;
   canvas.y = board.clientHeight / 2 - (top + bottom) / 2 * canvas.scale;
   applyCanvas();

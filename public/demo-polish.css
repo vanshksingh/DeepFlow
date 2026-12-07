@@ -1923,6 +1923,40 @@ body.trace-dialects .wire.dialect-live {
   #open-dialog section {
     flex-direction: column;
   }
+  .wire {
+    stroke-width: 3.4;
+  }
+  .wire.calls,
+  .wire.dataflow {
+    stroke-width: 3.9;
+  }
+  .wire.imports,
+  .wire.references {
+    stroke-width: 2.7;
+  }
+  .wire.reexports {
+    stroke-width: 2.5;
+  }
+  .wire.inherits,
+  .wire.flow-stage.moving {
+    stroke-width: 4.1;
+  }
+  .wire.events,
+  .wire.preview {
+    stroke-width: 3.2;
+  }
+  .frame-title b {
+    font-size: 13.5px;
+    line-height: 1.4;
+  }
+  .frame-title span,
+  .frame-title .frame-count {
+    font-size: 11px;
+  }
+  .frame-title .frame-kind,
+  .frame-title .fn-kind {
+    font-size: 10.5px;
+  }
 }
 
 .mobile-notice-dialog {

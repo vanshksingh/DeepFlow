@@ -304,15 +304,31 @@ body[data-theme="everforest"] {
 
 .ribbon {
   height: 30px;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
   background: color-mix(in srgb, var(--panel) 94%, var(--paper));
   border-bottom-color: var(--line);
   color: var(--ink);
+}
+.ribbon::-webkit-scrollbar {
+  display: none;
+}
+.ribbon > *,
+.ribbon-actions > * {
+  flex-shrink: 0;
 }
 
 /* Give the map the foreground — slim chrome, full-height collapsible inspector. */
 #app {
   height: 100vh;
+  height: 100dvh;
   min-height: 100vh;
+  min-height: 100dvh;
+  width: 100%;
+  overflow: hidden;
   align-items: stretch;
   grid-template-columns: minmax(0, 1fr) 248px;
 }
@@ -1857,10 +1873,82 @@ body.trace-dialects .wire.dialect-live {
   letter-spacing: -0.02em;
 }
 
+@media (max-width: 900px) {
+  #app {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+  #inspector {
+    display: none !important;
+  }
+}
+
 @media (max-width: 860px) {
   .edge-legend { display: none; }
   .ribbon-actions .toolbar-toggle[data-edge-toggle="dataflow"],
   .ribbon-actions .toolbar-toggle[data-edge-toggle="events"] { display: none; }
+}
+
+@media (max-width: 680px) {
+  .ribbon {
+    height: 36px;
+    gap: 8px;
+    padding: 0 10px;
+  }
+  .ribbon .workspace-name em {
+    display: none;
+  }
+  .ribbon-actions {
+    gap: 6px;
+  }
+  .ribbon-actions button {
+    width: 26px;
+    height: 26px;
+  }
+  .ribbon-actions #open-workspace {
+    height: 26px;
+    padding: 0 9px;
+  }
+  .ribbon-actions [data-edge-toggle],
+  .ribbon-actions [data-toolbar-toggle],
+  .ribbon-actions #history-back,
+  .ribbon-actions #history-forward {
+    display: none;
+  }
+  #minimap {
+    width: 112px;
+    height: 74px;
+    right: 10px;
+    bottom: 10px;
+  }
+  #open-dialog section {
+    flex-direction: column;
+  }
+}
+
+.mobile-notice-dialog {
+  width: min(400px, calc(100vw - 28px));
+}
+.mobile-notice-body p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.mobile-notice-actions {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 8px;
+}
+#mobile-notice-accept {
+  width: 100%;
+  padding: 10px 16px;
+  border-radius: 8px;
+  border: 1px solid var(--green);
+  background: var(--green);
+  color: var(--panel);
+  font-weight: 700;
+  font-size: 13px;
+  cursor: pointer;
 }
 
 /* —— Floating auto-arranged frames —— */

@@ -4053,6 +4053,12 @@ function applyCanvas() {
   // Pan/zoom changes the viewfinder — wake park gravity for long-distance strays.
   scheduleGravityDrift(90);
 }
+function worldLiveScale() {
+  const worldRect = world.getBoundingClientRect();
+  return world.offsetWidth > 0 && worldRect.width > 0
+    ? worldRect.width / world.offsetWidth
+    : canvas.scale;
+}
 function canvasFocusTarget(element, { padX, padY, maxScale = 1.18, fit = 1 } = {}) {
   if (!element) return null;
   const isSmall = board.clientWidth < 680;
@@ -4060,10 +4066,11 @@ function canvasFocusTarget(element, { padX, padY, maxScale = 1.18, fit = 1 } = {
   padY = padY ?? (isSmall ? 64 : 180);
   const worldRect = world.getBoundingClientRect();
   const rect = element.getBoundingClientRect();
-  const left = (rect.left - worldRect.left) / canvas.scale;
-  const top = (rect.top - worldRect.top) / canvas.scale;
-  const right = (rect.right - worldRect.left) / canvas.scale;
-  const bottom = (rect.bottom - worldRect.top) / canvas.scale;
+  const liveScale = worldLiveScale();
+  const left = (rect.left - worldRect.left) / liveScale;
+  const top = (rect.top - worldRect.top) / liveScale;
+  const right = (rect.right - worldRect.left) / liveScale;
+  const bottom = (rect.bottom - worldRect.top) / liveScale;
   const raw = Math.min(
     (board.clientWidth - padX) / Math.max(1, right - left),
     (board.clientHeight - padY) / Math.max(1, bottom - top)
@@ -4349,17 +4356,25 @@ function bindFrameDrag(frame) {
     wires.style.opacity = '.2';
     frame.setPointerCapture(event.pointerId);
   });
+  const cancelFrameDrag = () => {
+    if (!drag) return;
+    if (raf) { cancelAnimationFrame(raf); raf = 0; }
+    clearDropTargets();
+    clearNestDragChrome();
+    drag.islandEl?.classList.remove('dragging');
+    frame.classList.remove('dragging', 'nest-dragging');
+    frame.style.transition = '';
+    if (drag.islandEl) drag.islandEl.style.transition = '';
+    app.classList.remove('dragging');
+    wires.style.opacity = '';
+    draggingTraceAnchorId = null;
+    drag = null;
+  };
+  board.addEventListener('deepflow-cancel-drag', cancelFrameDrag);
   frame.addEventListener('pointermove', event => {
     if (!drag) return;
     if (touchPinchActive) {
-      if (raf) { cancelAnimationFrame(raf); raf = 0; }
-      drag.islandEl?.classList.remove('dragging');
-      frame.classList.remove('dragging', 'nest-dragging');
-      frame.style.transition = '';
-      if (drag.islandEl) drag.islandEl.style.transition = '';
-      app.classList.remove('dragging');
-      draggingTraceAnchorId = null;
-      drag = null;
+      cancelFrameDrag();
       return;
     }
     const dx = (event.clientX - drag.x) / canvas.scale;
@@ -5749,7 +5764,8 @@ function focusSelection() {
   if (!element) return fitMap();
   const worldRect = world.getBoundingClientRect();
   const rect = element.getBoundingClientRect();
-  const left = (rect.left - worldRect.left) / canvas.scale, top = (rect.top - worldRect.top) / canvas.scale, right = (rect.right - worldRect.left) / canvas.scale, bottom = (rect.bottom - worldRect.top) / canvas.scale;
+  const liveScale = worldLiveScale();
+  const left = (rect.left - worldRect.left) / liveScale, top = (rect.top - worldRect.top) / liveScale, right = (rect.right - worldRect.left) / liveScale, bottom = (rect.bottom - worldRect.top) / liveScale;
   const isSmall = board.clientWidth < 680;
   const padX = isSmall ? 36 : 220;
   const padY = isSmall ? 64 : 180;
@@ -5829,7 +5845,7 @@ function resetPresentation() {
 let touchPinchActive = false;
 function canvasControls() {
   const MIN_ZOOM = .18, MAX_ZOOM = 2.5;
-  let pan, lastPanMoved = false, wheelRemainder = 0;
+  let pan, lastPanMoved = false, wheelRemainder = 0, suppressTouchClick = false;
   const activePointers = new Map();
   let pinch = null;
 
@@ -5851,6 +5867,14 @@ function canvasControls() {
     return { cx, cy, dist };
   };
 
+  const resetTouchPointers = () => {
+    activePointers.clear();
+    pinch = null;
+    touchPinchActive = false;
+    pan = null;
+    board.classList.remove('panning', 'zooming');
+  };
+
   const stopTouchPointer = event => {
     if (!activePointers.has(event.pointerId)) return;
     activePointers.delete(event.pointerId);
@@ -5864,10 +5888,13 @@ function canvasControls() {
       return;
     }
     if (activePointers.size === 0) {
-      lastPanMoved = !!pan?.moved;
+      lastPanMoved = !!pan?.moved || suppressTouchClick;
       pan = null;
       board.classList.remove('panning', 'zooming');
-      setTimeout(() => { lastPanMoved = false; }, 0);
+      setTimeout(() => {
+        lastPanMoved = false;
+        suppressTouchClick = false;
+      }, 60);
     }
   };
 
@@ -5883,27 +5910,31 @@ function canvasControls() {
     setTimeout(() => { lastPanMoved = false; }, 0);
   };
 
-  // Track touch pointers in capture phase so 2-finger pinch works even over .frame/.frame-bar
+  // Track all touch pointers on #board in capture phase so 2-finger pinch works
+  // even when a finger lands on a card, header, button, or chip inside the map.
   board.addEventListener('pointerdown', event => {
-    if (event.pointerType !== 'touch' || event.target.closest('button,#minimap')) return;
+    if (event.pointerType !== 'touch' || event.target.closest('#minimap')) return;
     activePointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
     if (activePointers.size >= 2) {
       touchPinchActive = true;
+      suppressTouchClick = true;
       pan = null;
       pinch = { ...pinchMetrics(), scale: canvas.scale };
+      board.dispatchEvent(new CustomEvent('deepflow-cancel-drag'));
       board.classList.add('panning', 'zooming');
       lastPanMoved = true;
+      event.preventDefault();
       event.stopPropagation();
     }
   }, true);
 
-  board.addEventListener('pointermove', event => {
+  window.addEventListener('pointermove', event => {
     if (event.pointerType !== 'touch' || !activePointers.has(event.pointerId)) return;
     activePointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-    if (activePointers.size === 2 && pinch) {
+    if (activePointers.size >= 2 && pinch) {
       board.classList.add('panning', 'zooming');
       const next = pinchMetrics();
-      if (pinch.dist > 4 && next.dist > 4) {
+      if (pinch.dist >= 12 && next.dist >= 12) {
         const factor = next.dist / pinch.dist;
         canvas.x += next.cx - pinch.cx;
         canvas.y += next.cy - pinch.cy;
@@ -5912,21 +5943,43 @@ function canvasControls() {
       pinch.cx = next.cx;
       pinch.cy = next.cy;
       pinch.dist = next.dist;
+      event.preventDefault();
       event.stopPropagation();
     }
-  }, true);
+  }, { capture: true, passive: false });
 
-  board.addEventListener('pointerup', event => {
+  window.addEventListener('pointerup', event => {
     if (event.pointerType === 'touch') stopTouchPointer(event);
   }, true);
 
-  board.addEventListener('pointercancel', event => {
+  window.addEventListener('pointercancel', event => {
     if (event.pointerType === 'touch') stopTouchPointer(event);
+  }, true);
+
+  window.addEventListener('blur', resetTouchPointers);
+
+  // Prevent browser native page-zoom gestures on #board (iOS Safari gesture/touch)
+  board.addEventListener('touchstart', event => {
+    if (event.touches.length >= 2 && !event.target.closest('#minimap')) event.preventDefault();
+  }, { passive: false });
+  board.addEventListener('touchmove', event => {
+    if (event.touches.length >= 2 && !event.target.closest('#minimap')) event.preventDefault();
+  }, { passive: false });
+  for (const gestureEv of ['gesturestart', 'gesturechange', 'gestureend']) {
+    board.addEventListener(gestureEv, event => {
+      if (!event.target.closest('#minimap')) event.preventDefault();
+    }, { passive: false });
+  }
+
+  board.addEventListener('click', event => {
+    if (!suppressTouchClick) return;
+    event.preventDefault();
+    event.stopPropagation();
   }, true);
 
   board.addEventListener('pointerdown', event => {
     if (event.pointerType === 'touch') {
-      if (event.target.closest('.frame,.frame-bar,button,#minimap') || activePointers.size >= 2) return;
+      if (event.target.closest('.frame-bar,button,a,#minimap,.source,.diff,pre') || activePointers.size >= 2) return;
       pan = { x: event.clientX, y: event.clientY, left: canvas.x, top: canvas.y, moved: false };
       board.classList.add('panning');
       board.setPointerCapture(event.pointerId);

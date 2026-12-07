@@ -5681,10 +5681,11 @@ function fitMap() {
   const top = stage?.offsetTop || tree.offsetTop;
   const right = left + tree.offsetWidth;
   const bottom = top + tree.offsetHeight;
-  const padX = board.clientWidth < 600 ? 32 : 96;
-  const padY = board.clientHeight < 600 ? 40 : 88;
+  const isSmall = board.clientWidth < 680;
+  const padX = isSmall ? 32 : 96;
+  const padY = isSmall ? 40 : 88;
   const rawScale = Math.min((board.clientWidth - padX) / Math.max(1, right - left), (board.clientHeight - padY) / Math.max(1, bottom - top));
-  canvas.scale = Math.min(1, Math.max(.18, rawScale));
+  canvas.scale = isSmall ? Math.min(1, Math.max(.36, rawScale * 1.28)) : Math.min(1, Math.max(.42, rawScale));
   canvas.x = board.clientWidth / 2 - (left + right) / 2 * canvas.scale;
   canvas.y = Math.max(20, 56 - top * canvas.scale);
   applyCanvas();

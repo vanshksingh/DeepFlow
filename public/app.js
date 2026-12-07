@@ -5681,8 +5681,10 @@ function fitMap() {
   const top = stage?.offsetTop || tree.offsetTop;
   const right = left + tree.offsetWidth;
   const bottom = top + tree.offsetHeight;
-  const rawScale = Math.min((board.clientWidth - 96) / Math.max(1, right - left), (board.clientHeight - 88) / Math.max(1, bottom - top));
-  canvas.scale = Math.min(1, Math.max(.42, rawScale));
+  const padX = board.clientWidth < 600 ? 32 : 96;
+  const padY = board.clientHeight < 600 ? 40 : 88;
+  const rawScale = Math.min((board.clientWidth - padX) / Math.max(1, right - left), (board.clientHeight - padY) / Math.max(1, bottom - top));
+  canvas.scale = Math.min(1, Math.max(.18, rawScale));
   canvas.x = board.clientWidth / 2 - (left + right) / 2 * canvas.scale;
   canvas.y = Math.max(20, 56 - top * canvas.scale);
   applyCanvas();
@@ -5767,11 +5769,98 @@ function resetPresentation() {
   });
 }
 function canvasControls() {
+  const MIN_ZOOM = .18, MAX_ZOOM = 2.5;
   let pan, lastPanMoved = false, wheelRemainder = 0;
-  const stopPan = () => { lastPanMoved = !!pan?.moved; pan = null; board.classList.remove('panning'); setTimeout(() => { lastPanMoved = false; }, 0); };
-  board.addEventListener('pointerdown', event => { if (event.button !== 0 || event.target.closest('.frame,.frame-bar,button,#minimap')) return; pan = { x: event.clientX, y: event.clientY, left: canvas.x, top: canvas.y, moved: false }; board.classList.add('panning'); board.setPointerCapture(event.pointerId); });
-  board.addEventListener('pointermove', event => { if (!pan) return; const dx = event.clientX - pan.x, dy = event.clientY - pan.y; pan.moved ||= Math.abs(dx) + Math.abs(dy) > 8; canvas.x = pan.left + dx; canvas.y = pan.top + dy; applyCanvas(); });
-  board.addEventListener('pointerup', stopPan); board.addEventListener('pointercancel', stopPan);
+  const activePointers = new Map();
+  let pinch = null;
+
+  const zoomAt = (cx, cy, nextScale) => {
+    const clamped = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, nextScale));
+    const wx = (cx - canvas.x) / canvas.scale, wy = (cy - canvas.y) / canvas.scale;
+    canvas.scale = clamped;
+    canvas.x = cx - wx * clamped;
+    canvas.y = cy - wy * clamped;
+    applyCanvas();
+  };
+
+  const pinchMetrics = () => {
+    const [a, b] = [...activePointers.values()];
+    const rect = board.getBoundingClientRect();
+    const cx = (a.x + b.x) / 2 - rect.left;
+    const cy = (a.y + b.y) / 2 - rect.top;
+    const dist = Math.hypot(b.x - a.x, b.y - a.y);
+    return { cx, cy, dist };
+  };
+
+  const stopPan = event => {
+    if (event && activePointers.has(event.pointerId)) {
+      activePointers.delete(event.pointerId);
+      if (activePointers.size < 2) pinch = null;
+      if (activePointers.size === 1) {
+        const [remaining] = activePointers.values();
+        pan = { x: remaining.x, y: remaining.y, left: canvas.x, top: canvas.y, moved: true };
+        return;
+      }
+    }
+    lastPanMoved = !!pan?.moved;
+    pan = null;
+    pinch = null;
+    board.classList.remove('panning');
+    setTimeout(() => { lastPanMoved = false; }, 0);
+  };
+
+  board.addEventListener('pointerdown', event => {
+    if (event.pointerType === 'touch') {
+      if (event.target.closest('button,#minimap')) return;
+      activePointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      if (activePointers.size === 2) {
+        pan = null;
+        pinch = { ...pinchMetrics(), scale: canvas.scale };
+        board.classList.add('panning');
+        lastPanMoved = true;
+        return;
+      }
+      if (activePointers.size === 1 && !event.target.closest('.frame,.frame-bar')) {
+        pan = { x: event.clientX, y: event.clientY, left: canvas.x, top: canvas.y, moved: false };
+        board.classList.add('panning');
+        board.setPointerCapture(event.pointerId);
+      }
+      return;
+    }
+    if (event.button !== 0 || event.target.closest('.frame,.frame-bar,button,#minimap')) return;
+    pan = { x: event.clientX, y: event.clientY, left: canvas.x, top: canvas.y, moved: false };
+    board.classList.add('panning');
+    board.setPointerCapture(event.pointerId);
+  });
+
+  board.addEventListener('pointermove', event => {
+    if (event.pointerType === 'touch' && activePointers.has(event.pointerId)) {
+      activePointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      if (activePointers.size === 2 && pinch) {
+        directManipulation();
+        const next = pinchMetrics();
+        if (pinch.dist > 4 && next.dist > 4) {
+          const factor = next.dist / pinch.dist;
+          canvas.x += next.cx - pinch.cx;
+          canvas.y += next.cy - pinch.cy;
+          zoomAt(next.cx, next.cy, canvas.scale * factor);
+        }
+        pinch.cx = next.cx;
+        pinch.cy = next.cy;
+        pinch.dist = next.dist;
+        return;
+      }
+    }
+    if (!pan) return;
+    const dx = event.clientX - pan.x, dy = event.clientY - pan.y;
+    pan.moved ||= Math.abs(dx) + Math.abs(dy) > 8;
+    canvas.x = pan.left + dx;
+    canvas.y = pan.top + dy;
+    applyCanvas();
+  });
+
+  board.addEventListener('pointerup', stopPan);
+  board.addEventListener('pointercancel', stopPan);
   board.addEventListener('click', event => {
     if (event.target.closest('.frame,button,#minimap,.frame-bar') || lastPanMoved) return;
     remember();
@@ -5789,16 +5878,41 @@ function canvasControls() {
     writeDeepLink();
   });
   board.addEventListener('wheel', event => {
+    const scrollable = event.target.closest('.source pre, .diff pre, .frame-source, pre');
+    if (scrollable && scrollable.scrollHeight > scrollable.clientHeight + 1) {
+      const canUp = event.deltaY < 0 && scrollable.scrollTop > 0;
+      const canDown = event.deltaY > 0 && scrollable.scrollTop + scrollable.clientHeight < scrollable.scrollHeight - 1;
+      if (canUp || canDown) return;
+    }
     event.preventDefault();
-    wheelRemainder += event.deltaY;
-    if (Math.abs(wheelRemainder) < 3) return;
-    const delta = Math.max(-180, Math.min(180, wheelRemainder));
-    wheelRemainder = Math.abs(wheelRemainder) > 180 ? wheelRemainder - delta : 0;
+    const modeScale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? board.clientHeight : 1;
+    const dx = event.deltaX * modeScale;
+    const dy = event.deltaY * modeScale;
     directManipulation();
+
+    if (event.ctrlKey || event.metaKey) {
+      const rect = board.getBoundingClientRect(), cx = event.clientX - rect.left, cy = event.clientY - rect.top;
+      const sensitivity = Math.abs(dy) < 40 ? .0085 : .0022;
+      zoomAt(cx, cy, canvas.scale * Math.exp(-dy * sensitivity));
+      return;
+    }
+
+    if (event.shiftKey || (Math.abs(dx) > 0 && Math.abs(dx) >= Math.abs(dy) * .5)) {
+      const panX = dx || dy;
+      const panY = dx ? dy : 0;
+      canvas.x -= panX;
+      canvas.y -= panY;
+      applyCanvas();
+      return;
+    }
+
+    if (wheelRemainder && Math.sign(dy) !== Math.sign(wheelRemainder)) wheelRemainder = 0;
+    wheelRemainder += dy;
+    if (Math.abs(wheelRemainder) < 2) return;
+    const delta = Math.max(-240, Math.min(240, wheelRemainder));
+    wheelRemainder = Math.abs(wheelRemainder) > 240 ? wheelRemainder - delta : 0;
     const rect = board.getBoundingClientRect(), cx = event.clientX - rect.left, cy = event.clientY - rect.top;
-    const next = Math.min(1.55, Math.max(.34, canvas.scale * Math.exp(-delta * .00022)));
-    const wx = (cx - canvas.x) / canvas.scale, wy = (cy - canvas.y) / canvas.scale;
-    canvas.scale = next; canvas.x = cx - wx * next; canvas.y = cy - wy * next; applyCanvas();
+    zoomAt(cx, cy, canvas.scale * Math.exp(-delta * .0015));
   }, { passive: false });
   board.addEventListener('dblclick', event => { if (!event.target.closest('.card')) fitMap(); });
   window.addEventListener('keydown', event => {
@@ -6561,9 +6675,23 @@ function applyGraph(next, { preserve = false } = {}) {
   finish();
 }
 async function loadGraph({ preserve = false } = {}) { const response = await fetch('/api/graph', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({}) }); if (!response.ok) throw new Error(await response.text()); sourceMode = 'live'; if ($('#tracking-status')) $('#tracking-status').textContent = 'live local map'; applyGraph(await response.json(), { preserve }); }
+function initMobileNotice() {
+  const dialog = $('#mobile-notice-dialog');
+  if (!dialog) return;
+  const dismiss = () => {
+    try { sessionStorage.setItem('deepflow-mobile-notice-dismissed', '1'); } catch {}
+  };
+  dialog.addEventListener('close', dismiss);
+  try {
+    if (window.innerWidth <= 768 && !sessionStorage.getItem('deepflow-mobile-notice-dismissed')) {
+      dialog.showModal?.();
+    }
+  } catch {}
+}
 initSettings();
 initSearch();
 initFlowOverlay();
+initMobileNotice();
 $('#history-back').addEventListener('click', () => moveHistory(true)); $('#history-forward').addEventListener('click', () => moveHistory(false)); $('#reset-view').addEventListener('click', resetPresentation); $('#open-workspace').addEventListener('click', showOpenDialog); $('#choose-folder').addEventListener('click', openWorkspace); $('#workspace-files').addEventListener('change', event => { if (event.target.files.length) snapshotFiles([...event.target.files]); event.target.value = ''; }); $('#inspector-toggle').addEventListener('click', () => app.classList.toggle('inspector-closed'));
 $('#focus-selection')?.addEventListener('click', focusSelection);
 window.addEventListener('hashchange', () => applyDeepLink());

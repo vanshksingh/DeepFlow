@@ -251,6 +251,24 @@
       </div>
     </div>
   </dialog>
+  <dialog id="mobile-notice-dialog" class="open-dialog mobile-notice-dialog">
+    <form method="dialog">
+      <header>
+        <div>
+          <b style="display: flex; align-items: center; gap: 8px;"><img src="/favicon.png" alt="" style="width: 18px; height: 18px; border-radius: 4px; box-shadow: 0 0 8px rgba(0, 240, 255, 0.4);">Best viewed on desktop</b>
+          <span>DeepFlow is designed for larger screens.</span>
+        </div>
+        <button value="cancel" aria-label="Close">×</button>
+      </header>
+      <section class="mobile-notice-body">
+        <p>For the full experience—including the code inspector, live trace panels, and multi-column flow view—open DeepFlow on a desktop or laptop.</p>
+        <p>You can still drag to pan, pinch to zoom, search, and explore the signal map here.</p>
+      </section>
+      <footer class="mobile-notice-actions">
+        <button type="submit" id="mobile-notice-accept" value="ok">I understand</button>
+      </footer>
+    </form>
+  </dialog>
   <input id="workspace-files" type="file" webkitdirectory directory multiple hidden>
   <script type="module" src="/app.js"></script>
 </body>

@@ -4053,24 +4053,14 @@ function applyCanvas() {
   // Pan/zoom changes the viewfinder — wake park gravity for long-distance strays.
   scheduleGravityDrift(90);
 }
-function worldLiveScale() {
-  const worldRect = world.getBoundingClientRect();
-  return world.offsetWidth > 0 && worldRect.width > 0
-    ? worldRect.width / world.offsetWidth
-    : canvas.scale;
-}
-function canvasFocusTarget(element, { padX, padY, maxScale = 1.18, fit = 1 } = {}) {
+function canvasFocusTarget(element, { padX = 220, padY = 180, maxScale = 1.18, fit = 1 } = {}) {
   if (!element) return null;
-  const isSmall = board.clientWidth < 680;
-  padX = padX ?? (isSmall ? 36 : 220);
-  padY = padY ?? (isSmall ? 64 : 180);
   const worldRect = world.getBoundingClientRect();
   const rect = element.getBoundingClientRect();
-  const liveScale = worldLiveScale();
-  const left = (rect.left - worldRect.left) / liveScale;
-  const top = (rect.top - worldRect.top) / liveScale;
-  const right = (rect.right - worldRect.left) / liveScale;
-  const bottom = (rect.bottom - worldRect.top) / liveScale;
+  const left = (rect.left - worldRect.left) / canvas.scale;
+  const top = (rect.top - worldRect.top) / canvas.scale;
+  const right = (rect.right - worldRect.left) / canvas.scale;
+  const bottom = (rect.bottom - worldRect.top) / canvas.scale;
   const raw = Math.min(
     (board.clientWidth - padX) / Math.max(1, right - left),
     (board.clientHeight - padY) / Math.max(1, bottom - top)
@@ -4307,7 +4297,7 @@ function bindFrameDrag(frame) {
     // Skip wire redraw while dragging - continuous SVG rebuilds cause stutter.
   };
   frame.addEventListener('pointerdown', event => {
-    if (event.button !== 0 || !onBar(event) || touchPinchActive) return;
+    if (event.button !== 0 || !onBar(event)) return;
     event.stopPropagation();
     clearTimeout(gravityTimer);
     cancelTraceAlign();
@@ -4356,27 +4346,8 @@ function bindFrameDrag(frame) {
     wires.style.opacity = '.2';
     frame.setPointerCapture(event.pointerId);
   });
-  const cancelFrameDrag = () => {
-    if (!drag) return;
-    if (raf) { cancelAnimationFrame(raf); raf = 0; }
-    clearDropTargets();
-    clearNestDragChrome();
-    drag.islandEl?.classList.remove('dragging');
-    frame.classList.remove('dragging', 'nest-dragging');
-    frame.style.transition = '';
-    if (drag.islandEl) drag.islandEl.style.transition = '';
-    app.classList.remove('dragging');
-    wires.style.opacity = '';
-    draggingTraceAnchorId = null;
-    drag = null;
-  };
-  board.addEventListener('deepflow-cancel-drag', cancelFrameDrag);
   frame.addEventListener('pointermove', event => {
     if (!drag) return;
-    if (touchPinchActive) {
-      cancelFrameDrag();
-      return;
-    }
     const dx = (event.clientX - drag.x) / canvas.scale;
     const dy = (event.clientY - drag.y) / canvas.scale;
     drag.moved ||= Math.abs(dx) + Math.abs(dy) > 10;
@@ -5706,57 +5677,14 @@ function fitMap() {
   const tree = scene.querySelector('.frame-artboard') || scene.querySelector('.frame-stage');
   if (!tree) return;
   const stage = scene.querySelector('.frame-stage');
-  const stageLeft = stage ? stage.offsetLeft : tree.offsetLeft;
-  const stageTop = stage ? stage.offsetTop : tree.offsetTop;
-  const boxes = topLevelIslandElements();
-  let left = stageLeft, top = stageTop, right = left + tree.offsetWidth, bottom = top + tree.offsetHeight;
-  if (boxes.length) {
-    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-    for (const el of boxes) {
-      const id = el.dataset.dragId;
-      const off = (id && offsets.get(id)) || { x: 0, y: 0 };
-      const x = stageLeft + (parseFloat(el.style.left) || el.offsetLeft || 0) + off.x;
-      const y = stageTop + (parseFloat(el.style.top) || el.offsetTop || 0) + off.y;
-      const w = parseFloat(el.style.width) || el.offsetWidth || 0;
-      const h = parseFloat(el.style.height) || el.offsetHeight || 0;
-      if (w <= 0 || h <= 0) continue;
-      minX = Math.min(minX, x);
-      minY = Math.min(minY, y);
-      maxX = Math.max(maxX, x + w);
-      maxY = Math.max(maxY, y + h);
-    }
-    if (Number.isFinite(minX)) {
-      left = minX; top = minY; right = maxX; bottom = maxY;
-    }
-  }
-  const isSmall = board.clientWidth < 680;
-  const padX = isSmall ? 28 : 96;
-  const padY = isSmall ? 36 : 88;
-  const contentW = Math.max(1, right - left);
-  const contentH = Math.max(1, bottom - top);
-  const rawScale = Math.min((board.clientWidth - padX) / contentW, (board.clientHeight - padY) / contentH);
-  if (isSmall) {
-    canvas.scale = Math.min(1, Math.max(.36, rawScale * 1.25));
-    if (contentW * canvas.scale <= board.clientWidth - padX) {
-      canvas.x = board.clientWidth / 2 - ((left + right) / 2) * canvas.scale;
-    } else {
-      // Focus on the first/top-left box rather than an empty gap between islands.
-      const first = boxes[0];
-      const fOff = (first?.dataset.dragId && offsets.get(first.dataset.dragId)) || { x: 0, y: 0 };
-      const fx = first ? stageLeft + (parseFloat(first.style.left) || first.offsetLeft || 0) + fOff.x : left;
-      const fw = first ? (parseFloat(first.style.width) || first.offsetWidth || 0) : contentW;
-      canvas.x = Math.min(16 - left * canvas.scale, board.clientWidth / 2 - (fx + fw / 2) * canvas.scale);
-    }
-    if (contentH * canvas.scale <= board.clientHeight - padY) {
-      canvas.y = board.clientHeight / 2 - ((top + bottom) / 2) * canvas.scale;
-    } else {
-      canvas.y = 20 - top * canvas.scale;
-    }
-  } else {
-    canvas.scale = Math.min(1, Math.max(.42, rawScale));
-    canvas.x = board.clientWidth / 2 - (left + right) / 2 * canvas.scale;
-    canvas.y = Math.max(20, 56 - top * canvas.scale);
-  }
+  const left = stage?.offsetLeft || tree.offsetLeft;
+  const top = stage?.offsetTop || tree.offsetTop;
+  const right = left + tree.offsetWidth;
+  const bottom = top + tree.offsetHeight;
+  const rawScale = Math.min((board.clientWidth - 96) / Math.max(1, right - left), (board.clientHeight - 88) / Math.max(1, bottom - top));
+  canvas.scale = Math.min(1, Math.max(.42, rawScale));
+  canvas.x = board.clientWidth / 2 - (left + right) / 2 * canvas.scale;
+  canvas.y = Math.max(20, 56 - top * canvas.scale);
   applyCanvas();
 }
 function focusSelection() {
@@ -5764,12 +5692,8 @@ function focusSelection() {
   if (!element) return fitMap();
   const worldRect = world.getBoundingClientRect();
   const rect = element.getBoundingClientRect();
-  const liveScale = worldLiveScale();
-  const left = (rect.left - worldRect.left) / liveScale, top = (rect.top - worldRect.top) / liveScale, right = (rect.right - worldRect.left) / liveScale, bottom = (rect.bottom - worldRect.top) / liveScale;
-  const isSmall = board.clientWidth < 680;
-  const padX = isSmall ? 36 : 220;
-  const padY = isSmall ? 64 : 180;
-  canvas.scale = Math.min(1.18, Math.max(.5, Math.min((board.clientWidth - padX) / Math.max(1, right - left), (board.clientHeight - padY) / Math.max(1, bottom - top))));
+  const left = (rect.left - worldRect.left) / canvas.scale, top = (rect.top - worldRect.top) / canvas.scale, right = (rect.right - worldRect.left) / canvas.scale, bottom = (rect.bottom - worldRect.top) / canvas.scale;
+  canvas.scale = Math.min(1.18, Math.max(.5, Math.min((board.clientWidth - 220) / Math.max(1, right - left), (board.clientHeight - 180) / Math.max(1, bottom - top))));
   canvas.x = board.clientWidth / 2 - (left + right) / 2 * canvas.scale;
   canvas.y = board.clientHeight / 2 - (top + bottom) / 2 * canvas.scale;
   applyCanvas();
@@ -5842,167 +5766,12 @@ function resetPresentation() {
     scheduleGravityDrift(500);
   });
 }
-let touchPinchActive = false;
 function canvasControls() {
-  const MIN_ZOOM = .18, MAX_ZOOM = 2.5;
-  let pan, lastPanMoved = false, wheelRemainder = 0, suppressTouchClick = false;
-  const activePointers = new Map();
-  let pinch = null;
-
-  const zoomAt = (cx, cy, nextScale) => {
-    const clamped = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, nextScale));
-    const wx = (cx - canvas.x) / canvas.scale, wy = (cy - canvas.y) / canvas.scale;
-    canvas.scale = clamped;
-    canvas.x = cx - wx * clamped;
-    canvas.y = cy - wy * clamped;
-    applyCanvas();
-  };
-
-  const pinchMetrics = () => {
-    const [a, b] = [...activePointers.values()];
-    const rect = board.getBoundingClientRect();
-    const cx = (a.x + b.x) / 2 - rect.left;
-    const cy = (a.y + b.y) / 2 - rect.top;
-    const dist = Math.hypot(b.x - a.x, b.y - a.y);
-    return { cx, cy, dist };
-  };
-
-  const resetTouchPointers = () => {
-    activePointers.clear();
-    pinch = null;
-    touchPinchActive = false;
-    pan = null;
-    board.classList.remove('panning', 'zooming');
-  };
-
-  const stopTouchPointer = event => {
-    if (!activePointers.has(event.pointerId)) return;
-    activePointers.delete(event.pointerId);
-    if (activePointers.size < 2) {
-      pinch = null;
-      touchPinchActive = false;
-    }
-    if (activePointers.size === 1) {
-      const [remaining] = activePointers.values();
-      pan = { x: remaining.x, y: remaining.y, left: canvas.x, top: canvas.y, moved: true };
-      return;
-    }
-    if (activePointers.size === 0) {
-      lastPanMoved = !!pan?.moved || suppressTouchClick;
-      pan = null;
-      board.classList.remove('panning', 'zooming');
-      setTimeout(() => {
-        lastPanMoved = false;
-        suppressTouchClick = false;
-      }, 60);
-    }
-  };
-
-  const stopPan = event => {
-    if (event?.pointerType === 'touch') {
-      stopTouchPointer(event);
-      return;
-    }
-    lastPanMoved = !!pan?.moved;
-    pan = null;
-    pinch = null;
-    board.classList.remove('panning');
-    setTimeout(() => { lastPanMoved = false; }, 0);
-  };
-
-  // Track all touch pointers on #board in capture phase so 2-finger pinch works
-  // even when a finger lands on a card, header, button, or chip inside the map.
-  board.addEventListener('pointerdown', event => {
-    if (event.pointerType !== 'touch' || event.target.closest('#minimap')) return;
-    activePointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-    if (activePointers.size >= 2) {
-      touchPinchActive = true;
-      suppressTouchClick = true;
-      pan = null;
-      pinch = { ...pinchMetrics(), scale: canvas.scale };
-      board.dispatchEvent(new CustomEvent('deepflow-cancel-drag'));
-      board.classList.add('panning', 'zooming');
-      lastPanMoved = true;
-      event.preventDefault();
-      event.stopPropagation();
-    }
-  }, true);
-
-  window.addEventListener('pointermove', event => {
-    if (event.pointerType !== 'touch' || !activePointers.has(event.pointerId)) return;
-    activePointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-    if (activePointers.size >= 2 && pinch) {
-      board.classList.add('panning', 'zooming');
-      const next = pinchMetrics();
-      if (pinch.dist >= 12 && next.dist >= 12) {
-        const factor = next.dist / pinch.dist;
-        canvas.x += next.cx - pinch.cx;
-        canvas.y += next.cy - pinch.cy;
-        zoomAt(next.cx, next.cy, canvas.scale * factor);
-      }
-      pinch.cx = next.cx;
-      pinch.cy = next.cy;
-      pinch.dist = next.dist;
-      event.preventDefault();
-      event.stopPropagation();
-    }
-  }, { capture: true, passive: false });
-
-  window.addEventListener('pointerup', event => {
-    if (event.pointerType === 'touch') stopTouchPointer(event);
-  }, true);
-
-  window.addEventListener('pointercancel', event => {
-    if (event.pointerType === 'touch') stopTouchPointer(event);
-  }, true);
-
-  window.addEventListener('blur', resetTouchPointers);
-
-  // Prevent browser native page-zoom gestures on #board (iOS Safari gesture/touch)
-  board.addEventListener('touchstart', event => {
-    if (event.touches.length >= 2 && !event.target.closest('#minimap')) event.preventDefault();
-  }, { passive: false });
-  board.addEventListener('touchmove', event => {
-    if (event.touches.length >= 2 && !event.target.closest('#minimap')) event.preventDefault();
-  }, { passive: false });
-  for (const gestureEv of ['gesturestart', 'gesturechange', 'gestureend']) {
-    board.addEventListener(gestureEv, event => {
-      if (!event.target.closest('#minimap')) event.preventDefault();
-    }, { passive: false });
-  }
-
-  board.addEventListener('click', event => {
-    if (!suppressTouchClick) return;
-    event.preventDefault();
-    event.stopPropagation();
-  }, true);
-
-  board.addEventListener('pointerdown', event => {
-    if (event.pointerType === 'touch') {
-      if (event.target.closest('.frame-bar,button,a,#minimap,.source,.diff,pre') || activePointers.size >= 2) return;
-      pan = { x: event.clientX, y: event.clientY, left: canvas.x, top: canvas.y, moved: false };
-      board.classList.add('panning');
-      board.setPointerCapture(event.pointerId);
-      return;
-    }
-    if (event.button !== 0 || event.target.closest('.frame,.frame-bar,button,#minimap')) return;
-    pan = { x: event.clientX, y: event.clientY, left: canvas.x, top: canvas.y, moved: false };
-    board.classList.add('panning');
-    board.setPointerCapture(event.pointerId);
-  });
-
-  board.addEventListener('pointermove', event => {
-    if (event.pointerType === 'touch' && activePointers.size >= 2) return;
-    if (!pan) return;
-    const dx = event.clientX - pan.x, dy = event.clientY - pan.y;
-    pan.moved ||= Math.abs(dx) + Math.abs(dy) > 8;
-    canvas.x = pan.left + dx;
-    canvas.y = pan.top + dy;
-    applyCanvas();
-  });
-
-  board.addEventListener('pointerup', stopPan);
-  board.addEventListener('pointercancel', stopPan);
+  let pan, lastPanMoved = false, wheelRemainder = 0;
+  const stopPan = () => { lastPanMoved = !!pan?.moved; pan = null; board.classList.remove('panning'); setTimeout(() => { lastPanMoved = false; }, 0); };
+  board.addEventListener('pointerdown', event => { if (event.button !== 0 || event.target.closest('.frame,.frame-bar,button,#minimap')) return; pan = { x: event.clientX, y: event.clientY, left: canvas.x, top: canvas.y, moved: false }; board.classList.add('panning'); board.setPointerCapture(event.pointerId); });
+  board.addEventListener('pointermove', event => { if (!pan) return; const dx = event.clientX - pan.x, dy = event.clientY - pan.y; pan.moved ||= Math.abs(dx) + Math.abs(dy) > 8; canvas.x = pan.left + dx; canvas.y = pan.top + dy; applyCanvas(); });
+  board.addEventListener('pointerup', stopPan); board.addEventListener('pointercancel', stopPan);
   board.addEventListener('click', event => {
     if (event.target.closest('.frame,button,#minimap,.frame-bar') || lastPanMoved) return;
     remember();
@@ -6020,41 +5789,16 @@ function canvasControls() {
     writeDeepLink();
   });
   board.addEventListener('wheel', event => {
-    const scrollable = event.target.closest('.source pre, .diff pre, .frame-source, pre');
-    if (scrollable && scrollable.scrollHeight > scrollable.clientHeight + 1) {
-      const canUp = event.deltaY < 0 && scrollable.scrollTop > 0;
-      const canDown = event.deltaY > 0 && scrollable.scrollTop + scrollable.clientHeight < scrollable.scrollHeight - 1;
-      if (canUp || canDown) return;
-    }
     event.preventDefault();
-    const modeScale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? board.clientHeight : 1;
-    const dx = event.deltaX * modeScale;
-    const dy = event.deltaY * modeScale;
+    wheelRemainder += event.deltaY;
+    if (Math.abs(wheelRemainder) < 3) return;
+    const delta = Math.max(-180, Math.min(180, wheelRemainder));
+    wheelRemainder = Math.abs(wheelRemainder) > 180 ? wheelRemainder - delta : 0;
     directManipulation();
-
-    if (event.ctrlKey || event.metaKey) {
-      const rect = board.getBoundingClientRect(), cx = event.clientX - rect.left, cy = event.clientY - rect.top;
-      const sensitivity = Math.abs(dy) < 40 ? .0085 : .0022;
-      zoomAt(cx, cy, canvas.scale * Math.exp(-dy * sensitivity));
-      return;
-    }
-
-    if (event.shiftKey || (Math.abs(dx) > 0 && Math.abs(dx) >= Math.abs(dy) * .5)) {
-      const panX = dx || dy;
-      const panY = dx ? dy : 0;
-      canvas.x -= panX;
-      canvas.y -= panY;
-      applyCanvas();
-      return;
-    }
-
-    if (wheelRemainder && Math.sign(dy) !== Math.sign(wheelRemainder)) wheelRemainder = 0;
-    wheelRemainder += dy;
-    if (Math.abs(wheelRemainder) < 2) return;
-    const delta = Math.max(-240, Math.min(240, wheelRemainder));
-    wheelRemainder = Math.abs(wheelRemainder) > 240 ? wheelRemainder - delta : 0;
     const rect = board.getBoundingClientRect(), cx = event.clientX - rect.left, cy = event.clientY - rect.top;
-    zoomAt(cx, cy, canvas.scale * Math.exp(-delta * .0015));
+    const next = Math.min(1.55, Math.max(.34, canvas.scale * Math.exp(-delta * .00022)));
+    const wx = (cx - canvas.x) / canvas.scale, wy = (cy - canvas.y) / canvas.scale;
+    canvas.scale = next; canvas.x = cx - wx * next; canvas.y = cy - wy * next; applyCanvas();
   }, { passive: false });
   board.addEventListener('dblclick', event => { if (!event.target.closest('.card')) fitMap(); });
   window.addEventListener('keydown', event => {

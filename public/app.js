@@ -5673,18 +5673,70 @@ function renderMinimap() {
   const viewH = (board.clientHeight / canvas.scale) * scale;
   minimap.innerHTML = `${nodes}<i class="mini-viewport" style="left:${viewLeft}px;top:${viewTop}px;width:${viewW}px;height:${viewH}px"></i>`;
 }
-function fitMap() {
+function fitMap({ instant = false } = {}) {
   const tree = scene.querySelector('.frame-artboard') || scene.querySelector('.frame-stage');
   if (!tree) return;
   const stage = scene.querySelector('.frame-stage');
-  const left = stage?.offsetLeft || tree.offsetLeft;
-  const top = stage?.offsetTop || tree.offsetTop;
-  const right = left + tree.offsetWidth;
-  const bottom = top + tree.offsetHeight;
-  const rawScale = Math.min((board.clientWidth - 96) / Math.max(1, right - left), (board.clientHeight - 88) / Math.max(1, bottom - top));
-  canvas.scale = Math.min(1, Math.max(.42, rawScale));
-  canvas.x = board.clientWidth / 2 - (left + right) / 2 * canvas.scale;
-  canvas.y = Math.max(20, 56 - top * canvas.scale);
+  const stageLeft = stage ? stage.offsetLeft : tree.offsetLeft;
+  const stageTop = stage ? stage.offsetTop : tree.offsetTop;
+  let left = stageLeft;
+  let top = stageTop;
+  let right = left + tree.offsetWidth;
+  let bottom = top + tree.offsetHeight;
+  const isSmall = board.clientWidth < 680;
+  if (isSmall) {
+    const boxes = topLevelIslandElements();
+    if (boxes.length) {
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      for (const el of boxes) {
+        const id = el.dataset.dragId;
+        const off = (id && offsets.get(id)) || { x: 0, y: 0 };
+        const x = stageLeft + (parseFloat(el.style.left) || el.offsetLeft || 0) + off.x;
+        const y = stageTop + (parseFloat(el.style.top) || el.offsetTop || 0) + off.y;
+        const w = parseFloat(el.style.width) || el.offsetWidth || 0;
+        const h = parseFloat(el.style.height) || el.offsetHeight || 0;
+        if (w <= 0 || h <= 0) continue;
+        minX = Math.min(minX, x);
+        minY = Math.min(minY, y);
+        maxX = Math.max(maxX, x + w);
+        maxY = Math.max(maxY, y + h);
+      }
+      if (Number.isFinite(minX)) {
+        left = minX; top = minY; right = maxX; bottom = maxY;
+      }
+    }
+    const padX = 28, padY = 36;
+    const contentW = Math.max(1, right - left);
+    const contentH = Math.max(1, bottom - top);
+    const rawScale = Math.min((board.clientWidth - padX) / contentW, (board.clientHeight - padY) / contentH);
+    canvas.scale = Math.min(1, Math.max(.36, rawScale * 1.25));
+    if (contentW * canvas.scale <= board.clientWidth - padX) {
+      canvas.x = board.clientWidth / 2 - ((left + right) / 2) * canvas.scale;
+    } else {
+      const first = boxes[0];
+      const fOff = (first?.dataset.dragId && offsets.get(first.dataset.dragId)) || { x: 0, y: 0 };
+      const fx = first ? stageLeft + (parseFloat(first.style.left) || first.offsetLeft || 0) + fOff.x : left;
+      const fw = first ? (parseFloat(first.style.width) || first.offsetWidth || 0) : contentW;
+      canvas.x = Math.min(16 - left * canvas.scale, board.clientWidth / 2 - (fx + fw / 2) * canvas.scale);
+    }
+    if (contentH * canvas.scale <= board.clientHeight - padY) {
+      canvas.y = board.clientHeight / 2 - ((top + bottom) / 2) * canvas.scale;
+    } else {
+      canvas.y = 20 - top * canvas.scale;
+    }
+  } else {
+    const rawScale = Math.min((board.clientWidth - 96) / Math.max(1, right - left), (board.clientHeight - 88) / Math.max(1, bottom - top));
+    canvas.scale = Math.min(1, Math.max(.42, rawScale));
+    canvas.x = board.clientWidth / 2 - (left + right) / 2 * canvas.scale;
+    canvas.y = Math.max(20, 56 - top * canvas.scale);
+  }
+  if (instant) {
+    board.classList.add('camera-animating');
+    applyCanvas();
+    void world.offsetWidth;
+    requestAnimationFrame(() => board.classList.remove('camera-animating'));
+    return;
+  }
   applyCanvas();
 }
 function focusSelection() {
@@ -6519,7 +6571,9 @@ function applyGraph(next, { preserve = false } = {}) {
     if (preserve) requestAnimationFrame(() => revealRecentChanges());
     $('#repo-name').textContent = graph.roots.map(root => root.label).join(' + ');
     updateRepoStats();
-    rebuildTrace(); render(); updateInspector(); updateHistory(); renderActivityFeed(); syncToolbar();
+    rebuildTrace(); render();
+    if (!preserve) fitMap({ instant: true });
+    updateInspector(); updateHistory(); renderActivityFeed(); syncToolbar();
     if (preserve && prevPaths.size) {
       requestAnimationFrame(() => {
         for (const file of (graph.nodes || []).filter(n => n.kind === 'file')) {
@@ -6531,7 +6585,7 @@ function applyGraph(next, { preserve = false } = {}) {
     }
     if (!preserve) {
       requestAnimationFrame(() => {
-        fitMap();
+        fitMap({ instant: true });
         const linked = applyDeepLink();
         if (!linked) writeDeepLink();
         // After layout + optional deep-link focus, start rubber-band even if
